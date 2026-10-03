@@ -1,9 +1,11 @@
 import { z } from "zod"
+import { kiModelSchema } from "@/lib/ki-models"
 
 export const settingsSchema = z.object({
   provider: z.enum(["openai", "anthropic"], {
     message: "Bitte einen gültigen KI-Provider auswählen.",
   }),
+  model: kiModelSchema,
   token: z
     .string()
     .min(1, "API-Token ist erforderlich.")
@@ -16,6 +18,7 @@ export const testTokenSchema = z.object({
   provider: z.enum(["openai", "anthropic"], {
     message: "Bitte einen gültigen KI-Provider auswählen.",
   }),
+  model: kiModelSchema,
   token: z.string().optional(),
 })
 

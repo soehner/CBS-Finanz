@@ -54,6 +54,7 @@ Typisches Format (aus den vorliegenden PDFs abgeleitet):
 - KI-API (OpenAI Vision / Anthropic Claude) für PDF-Parsing – PDF wird als Bild/Dokument an die API gesendet, strukturierte Buchungsdaten zurück
 - Tabelle `app_settings`: `id`, `key` (unique), `value` (encrypted für Secrets), `updated_by`, `updated_at` – speichert KI-Provider und API-Token
 - Einstellungsseite (nur Admin): KI-Provider wählen (OpenAI / Anthropic), API-Token eingeben, Token-Validierung per Test-Request
+- Modellauswahl (ergänzt 2026-10-03): Admin wählt das KI-Modell je Provider aus einer Vorschlagsliste (`src/lib/ki-models.ts`) oder gibt eine eigene Modell-ID ein; gespeichert als `ki_model` in `app_settings`. Ohne Eintrag gilt der Provider-Standard. Der Token-Test prüft auch die Verfügbarkeit des Modells. Hintergrund: Das zuvor fest eingetragene `claude-sonnet-4-20250514` wurde von Anthropic abgeschaltet (HTTP 404).
 - Supabase Storage Bucket `bank-statements` (private, nur für Admins)
 - Tabelle `bank_statements`: `id`, `file_name`, `statement_date`, `statement_number`, `transaction_count`, `file_path`, `uploaded_by`, `created_at`
 - Tabelle `transactions`: `id`, `statement_id`, `booking_date`, `value_date`, `description`, `amount` (decimal), `balance_after`, `category` (nullable), `note` (nullable), `created_at`, `updated_at`

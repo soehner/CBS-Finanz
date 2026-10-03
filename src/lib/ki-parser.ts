@@ -51,12 +51,13 @@ Antwort NUR als valides JSON im folgenden Format (keine Erklärung, kein Markdow
 export async function parseBankStatement(
   pdfBuffer: Buffer,
   provider: KiProvider,
-  apiToken: string
+  apiToken: string,
+  model: string
 ): Promise<ParsedStatementResult> {
   if (provider === "anthropic") {
-    return parseWithAnthropic(pdfBuffer, apiToken)
+    return parseWithAnthropic(pdfBuffer, apiToken, model)
   }
-  return parseWithOpenAI(pdfBuffer, apiToken)
+  return parseWithOpenAI(pdfBuffer, apiToken, model)
 }
 
 /**
@@ -64,14 +65,15 @@ export async function parseBankStatement(
  */
 async function parseWithAnthropic(
   pdfBuffer: Buffer,
-  apiToken: string
+  apiToken: string,
+  model: string
 ): Promise<ParsedStatementResult> {
   const client = new Anthropic({ apiKey: apiToken })
 
   const pdfBase64 = pdfBuffer.toString("base64")
 
   const response = await client.messages.create({
-    model: "claude-sonnet-4-20250514",
+    model,
     max_tokens: 8192,
     messages: [
       {
@@ -108,7 +110,8 @@ async function parseWithAnthropic(
  */
 async function parseWithOpenAI(
   pdfBuffer: Buffer,
-  apiToken: string
+  apiToken: string,
+  model: string
 ): Promise<ParsedStatementResult> {
   const pageTexts = await extractPdfText(pdfBuffer)
   const fullText = pageTexts
@@ -118,8 +121,9 @@ async function parseWithOpenAI(
   const client = new OpenAI({ apiKey: apiToken })
 
   const response = await client.chat.completions.create({
-    model: "gpt-4o",
-    max_tokens: 8192,
+    model,
+    // max_completion_tokens statt max_tokens: wird auch von Reasoning-Modellen (GPT-5) akzeptiert
+    max_completion_tokens: 16384,
     messages: [
       {
         role: "user",
@@ -281,12 +285,13 @@ interface RawWatchRuleResponse {
 export async function uebersetzeUeberwachungsregel(
   freitext: string,
   provider: KiProvider,
-  apiToken: string
+  apiToken: string,
+  model: string
 ): Promise<UeberwachungsRegelVorschlag> {
   const rohantwort =
     provider === "anthropic"
-      ? await frageAnthropicText(WATCH_RULE_PROMPT, freitext, apiToken)
-      : await frageOpenAiText(WATCH_RULE_PROMPT, freitext, apiToken)
+      ? await frageAnthropicText(WATCH_RULE_PROMPT, freitext, apiToken, model)
+      : await frageOpenAiText(WATCH_RULE_PROMPT, freitext, apiToken, model)
 
   return verarbeiteWatchRuleAntwort(rohantwort)
 }
@@ -294,11 +299,12 @@ export async function uebersetzeUeberwachungsregel(
 async function frageAnthropicText(
   systemPrompt: string,
   userText: string,
-  apiToken: string
+  apiToken: string,
+  model: string
 ): Promise<string> {
   const client = new Anthropic({ apiKey: apiToken })
   const response = await client.messages.create({
-    model: "claude-sonnet-4-20250514",
+    model,
     max_tokens: 1024,
     messages: [
       {
@@ -317,12 +323,13 @@ async function frageAnthropicText(
 async function frageOpenAiText(
   systemPrompt: string,
   userText: string,
-  apiToken: string
+  apiToken: string,
+  model: string
 ): Promise<string> {
   const client = new OpenAI({ apiKey: apiToken })
   const response = await client.chat.completions.create({
-    model: "gpt-4o",
-    max_tokens: 1024,
+    model,
+    max_completion_tokens: 4096,
     messages: [
       {
         role: "user",
@@ -397,30 +404,37 @@ function verarbeiteWatchRuleAntwort(
 }
 
 /**
- * Testet ob ein API-Token gueltig ist.
+ * Testet ob ein API-Token gueltig ist und das gewaehlte Modell erreichbar ist.
  */
 export async function testApiToken(
   provider: KiProvider,
-  apiToken: string
+  apiToken: string,
+  model: string
 ): Promise<{ success: boolean; message: string }> {
   try {
     if (provider === "anthropic") {
       const client = new Anthropic({ apiKey: apiToken })
       await client.messages.create({
-        model: "claude-sonnet-4-20250514",
+        model,
         max_tokens: 10,
         messages: [{ role: "user", content: "Antworte mit OK." }],
       })
-      return { success: true, message: "Anthropic API-Token ist gueltig." }
+      return {
+        success: true,
+        message: `Anthropic API-Token ist gueltig, Modell "${model}" erreichbar.`,
+      }
     }
 
     const client = new OpenAI({ apiKey: apiToken })
     await client.chat.completions.create({
-      model: "gpt-4o-mini",
-      max_tokens: 10,
+      model,
+      max_completion_tokens: 16,
       messages: [{ role: "user", content: "Antworte mit OK." }],
     })
-    return { success: true, message: "OpenAI API-Token ist gueltig." }
+    return {
+      success: true,
+      message: `OpenAI API-Token ist gueltig, Modell "${model}" erreichbar.`,
+    }
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Token-Validierung fehlgeschlagen."
@@ -434,6 +448,17 @@ export async function testApiToken(
       return {
         success: false,
         message: "API-Token ist ungueltig oder abgelaufen.",
+      }
+    }
+
+    if (
+      message.includes("404") ||
+      message.includes("not_found") ||
+      message.includes("model_not_found")
+    ) {
+      return {
+        success: false,
+        message: `Das Modell "${model}" ist beim Anbieter nicht (mehr) verfügbar. Bitte ein anderes Modell wählen.`,
       }
     }
 

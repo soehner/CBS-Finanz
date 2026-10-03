@@ -3,6 +3,7 @@ import { requireAdmin } from "@/lib/admin-auth"
 import { createAdminSupabaseClient } from "@/lib/supabase-admin"
 import { decrypt } from "@/lib/encryption"
 import { uebersetzeUeberwachungsregel } from "@/lib/ki-parser"
+import { resolveKiModel } from "@/lib/ki-models"
 import { uebersetzenRequestSchema } from "@/lib/validations/ueberwachungsregeln"
 import type { KiProvider } from "@/lib/types"
 
@@ -41,8 +42,8 @@ export async function POST(request: Request) {
     const { data: settings } = await adminClient
       .from("app_settings")
       .select("key, value")
-      .in("key", ["ki_provider", "ki_token"])
-      .limit(2)
+      .in("key", ["ki_provider", "ki_model", "ki_token"])
+      .limit(3)
 
     const providerSetting = settings?.find((s) => s.key === "ki_provider")
     const tokenSetting = settings?.find((s) => s.key === "ki_token")
@@ -69,13 +70,18 @@ export async function POST(request: Request) {
     }
 
     const provider = (providerSetting?.value || "openai") as KiProvider
+    const model = resolveKiModel(
+      provider,
+      settings?.find((s) => s.key === "ki_model")?.value
+    )
 
     let vorschlag
     try {
       vorschlag = await uebersetzeUeberwachungsregel(
         validation.data.freitext,
         provider,
-        apiToken
+        apiToken,
+        model
       )
     } catch (err) {
       const message =

@@ -23,16 +23,27 @@ import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AlertCircle, CheckCircle2, Loader2, Save, TestTube2 } from "lucide-react"
 import type { KiProvider } from "@/lib/types"
+import { KI_MODELLE, getDefaultKiModel } from "@/lib/ki-models"
+
+const EIGENES_MODELL = "__eigenes_modell__"
 
 interface SettingsState {
   provider: KiProvider
+  model: string
+  isCustomModel: boolean
   token: string
   hasExistingToken: boolean
+}
+
+function isKnownModel(provider: KiProvider, model: string): boolean {
+  return KI_MODELLE[provider].some((m) => m.id === model)
 }
 
 export function ApiSettingsForm() {
   const [settings, setSettings] = useState<SettingsState>({
     provider: "openai",
+    model: getDefaultKiModel("openai"),
+    isCustomModel: false,
     token: "",
     hasExistingToken: false,
   })
@@ -59,8 +70,12 @@ export function ApiSettingsForm() {
         return
       }
 
+      const provider: KiProvider = data.provider || "openai"
+      const model: string = data.model || getDefaultKiModel(provider)
       setSettings({
-        provider: data.provider || "openai",
+        provider,
+        model,
+        isCustomModel: !isKnownModel(provider, model),
         token: "",
         hasExistingToken: data.hasToken || false,
       })
@@ -84,6 +99,7 @@ export function ApiSettingsForm() {
     try {
       const body: Record<string, string> = {
         provider: settings.provider,
+        model: settings.model.trim(),
       }
 
       // Token nur senden, wenn ein neuer eingegeben wurde
@@ -128,6 +144,7 @@ export function ApiSettingsForm() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           provider: settings.provider,
+          model: settings.model.trim(),
           // Wenn ein neuer Token eingegeben wurde, diesen testen; sonst den gespeicherten
           ...(settings.token.trim() ? { token: settings.token.trim() } : {}),
         }),
@@ -145,7 +162,7 @@ export function ApiSettingsForm() {
 
       setTestResult({
         success: true,
-        message: "Token ist gueltig und funktioniert.",
+        message: data.message || "Token ist gueltig und funktioniert.",
       })
     } catch {
       setTestResult({
@@ -185,7 +202,7 @@ export function ApiSettingsForm() {
           )}
         </CardTitle>
         <CardDescription>
-          Wähle den KI-Provider und hinterlege den API-Token für das PDF-Parsing.
+          Wähle KI-Provider und Modell und hinterlege den API-Token für das PDF-Parsing.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
@@ -207,18 +224,69 @@ export function ApiSettingsForm() {
           <Label htmlFor="ki-provider">KI-Provider</Label>
           <Select
             value={settings.provider}
-            onValueChange={(value: KiProvider) =>
-              setSettings((prev) => ({ ...prev, provider: value }))
-            }
+            onValueChange={(value: KiProvider) => {
+              setTestResult(null)
+              setSettings((prev) => ({
+                ...prev,
+                provider: value,
+                model: getDefaultKiModel(value),
+                isCustomModel: false,
+              }))
+            }}
           >
             <SelectTrigger id="ki-provider" aria-label="KI-Provider auswählen">
               <SelectValue placeholder="Provider auswählen" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="openai">OpenAI (GPT-4 Vision)</SelectItem>
+              <SelectItem value="openai">OpenAI (GPT)</SelectItem>
               <SelectItem value="anthropic">Anthropic (Claude)</SelectItem>
             </SelectContent>
           </Select>
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="ki-model">Modell</Label>
+          <Select
+            value={settings.isCustomModel ? EIGENES_MODELL : settings.model}
+            onValueChange={(value: string) => {
+              setTestResult(null)
+              setSettings((prev) =>
+                value === EIGENES_MODELL
+                  ? { ...prev, isCustomModel: true, model: "" }
+                  : { ...prev, isCustomModel: false, model: value }
+              )
+            }}
+          >
+            <SelectTrigger id="ki-model" aria-label="KI-Modell auswählen">
+              <SelectValue placeholder="Modell auswählen" />
+            </SelectTrigger>
+            <SelectContent>
+              {KI_MODELLE[settings.provider].map((m) => (
+                <SelectItem key={m.id} value={m.id}>
+                  {m.label}
+                </SelectItem>
+              ))}
+              <SelectItem value={EIGENES_MODELL}>
+                Anderes Modell (ID eingeben)
+              </SelectItem>
+            </SelectContent>
+          </Select>
+          {settings.isCustomModel && (
+            <Input
+              id="ki-model-custom"
+              placeholder={
+                settings.provider === "openai" ? "z.B. gpt-4.1" : "z.B. claude-sonnet-5-5"
+              }
+              value={settings.model}
+              onChange={(e) =>
+                setSettings((prev) => ({ ...prev, model: e.target.value }))
+              }
+              aria-label="Eigene Modell-ID"
+            />
+          )}
+          <p className="text-xs text-muted-foreground">
+            Mit „Token testen“ wird auch geprüft, ob das Modell beim Anbieter verfügbar ist.
+          </p>
         </div>
 
         <div className="space-y-2">
@@ -259,7 +327,11 @@ export function ApiSettingsForm() {
           <Button
             variant="outline"
             onClick={handleTestToken}
-            disabled={isTesting || (!settings.token.trim() && !settings.hasExistingToken)}
+            disabled={
+              isTesting ||
+              !settings.model.trim() ||
+              (!settings.token.trim() && !settings.hasExistingToken)
+            }
             aria-label="Token testen"
           >
             {isTesting ? (
@@ -271,7 +343,7 @@ export function ApiSettingsForm() {
           </Button>
           <Button
             onClick={handleSave}
-            disabled={isSaving}
+            disabled={isSaving || !settings.model.trim()}
             aria-label="Einstellungen speichern"
           >
             {isSaving ? (

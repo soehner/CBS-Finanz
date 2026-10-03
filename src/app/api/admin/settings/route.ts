@@ -2,6 +2,8 @@ import { NextResponse } from "next/server"
 import { requireAdmin } from "@/lib/admin-auth"
 import { createAdminSupabaseClient } from "@/lib/supabase-admin"
 import { encrypt } from "@/lib/encryption"
+import { resolveKiModel } from "@/lib/ki-models"
+import type { KiProvider } from "@/lib/types"
 import { settingsSchema } from "@/lib/validations/import"
 import { seafileSettingsSchema } from "@/lib/validations/seafile"
 import {
@@ -21,6 +23,7 @@ const SEAFILE_KEYS = [
 /** Alle Schlüssel, die in GET zurückgegeben werden */
 const ALL_SETTING_KEYS = [
   "ki_provider",
+  "ki_model",
   "ki_token",
   ...SEAFILE_KEYS,
   ...ORGANISATION_SETTING_KEYS,
@@ -47,9 +50,12 @@ export async function GET() {
   const getValue = (key: string) =>
     settings?.find((s) => s.key === key)?.value || ""
 
+  const provider = (getValue("ki_provider") || "openai") as KiProvider
+
   return NextResponse.json({
     // KI-Einstellungen (bestehend)
-    provider: getValue("ki_provider") || "openai",
+    provider,
+    model: resolveKiModel(provider, getValue("ki_model")),
     hasToken: !!getValue("ki_token"),
     // Seafile-Einstellungen
     seafile_url: getValue("seafile_url"),
@@ -128,17 +134,26 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: firstError }, { status: 400 })
     }
 
-    const { provider, token } = validation.data
+    const { provider, model, token } = validation.data
+    const timestamp = new Date().toISOString()
 
     const { error: providerError } = await adminClient
       .from("app_settings")
       .upsert(
-        {
-          key: "ki_provider",
-          value: provider,
-          updated_by: profile.id,
-          updated_at: new Date().toISOString(),
-        },
+        [
+          {
+            key: "ki_provider",
+            value: provider,
+            updated_by: profile.id,
+            updated_at: timestamp,
+          },
+          {
+            key: "ki_model",
+            value: model,
+            updated_by: profile.id,
+            updated_at: timestamp,
+          },
+        ],
         { onConflict: "key" }
       )
 
@@ -176,6 +191,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       message: "Einstellungen erfolgreich gespeichert.",
       provider,
+      model,
     })
   }
 

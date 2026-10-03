@@ -34,7 +34,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: firstError }, { status: 400 })
   }
 
-  const { provider, token: newToken } = validation.data
+  const { provider, model, token: newToken } = validation.data
 
   let tokenToTest = newToken
 
@@ -64,7 +64,11 @@ export async function POST(request: Request) {
     }
   }
 
-  const result = await testApiToken(provider as KiProvider, tokenToTest)
+  const result = await testApiToken(
+    provider as KiProvider,
+    tokenToTest,
+    model
+  )
 
   if (!result.success) {
     return NextResponse.json(

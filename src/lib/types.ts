@@ -17,6 +17,7 @@ export type KiProvider = "openai" | "anthropic"
 
 export interface KiSettings {
   provider: KiProvider
+  model: string
   hasToken: boolean
 }
 

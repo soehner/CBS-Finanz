@@ -4,6 +4,7 @@ import { requirePermission } from "@/lib/require-permission"
 import { createAdminSupabaseClient } from "@/lib/supabase-admin"
 import { decrypt } from "@/lib/encryption"
 import { parseBankStatement } from "@/lib/ki-parser"
+import { resolveKiModel } from "@/lib/ki-models"
 import { loadSeafileConfig, uploadToSeafile, sanitizeFileName } from "@/lib/seafile"
 import {
   loadActiveCategorizationRules,
@@ -67,8 +68,8 @@ export async function POST(request: Request) {
   const { data: settings } = await adminClient
     .from("app_settings")
     .select("key, value")
-    .in("key", ["ki_provider", "ki_token"])
-    .limit(2)
+    .in("key", ["ki_provider", "ki_model", "ki_token"])
+    .limit(3)
 
   const providerSetting = settings?.find((s) => s.key === "ki_provider")
   const tokenSetting = settings?.find((s) => s.key === "ki_token")
@@ -94,6 +95,10 @@ export async function POST(request: Request) {
   }
 
   const provider = (providerSetting?.value || "openai") as KiProvider
+  const model = resolveKiModel(
+    provider,
+    settings?.find((s) => s.key === "ki_model")?.value
+  )
 
   // 4. PDF lesen
   const arrayBuffer = await file.arrayBuffer()
@@ -159,7 +164,7 @@ export async function POST(request: Request) {
   // 7. PDF mit KI parsen
   let result
   try {
-    result = await parseBankStatement(pdfBuffer, provider, apiToken)
+    result = await parseBankStatement(pdfBuffer, provider, apiToken, model)
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "PDF-Parsing fehlgeschlagen."
