@@ -1,8 +1,9 @@
 # PROJ-17: Spendenquittung (Zuwendungsbestätigung)
 
-## Status: In Bearbeitung
+## Status: Deployed
 **Erstellt:** 2026-05-13
-**Zuletzt aktualisiert:** 2026-05-13
+**Zuletzt aktualisiert:** 2026-11-03
+**Live seit:** 2026-06-08 — QA bestanden (alle 7 Bugs behoben, Migration 029 angewendet), Folge-Fixes zu Wortlaut, Spenderdaten im PDF und Reply-To auf `main` (letzter Commit d842157).
 
 ## Abhängigkeiten
 - Benötigt: PROJ-1 (Authentifizierung) – nur Administratoren dürfen Quittungen ausstellen
@@ -568,4 +569,6 @@ Alle 7 Bugs aus dem ersten QA-Audit wurden behoben. Build (TypeScript + ESLint +
 **Produktionsreife nach Fixes: JA** — keine Mittel- oder Kritisch-Bugs mehr offen.
 
 ## Deployment
-_Wird von /deploy hinzugefügt_
+- **Produktion:** Über `main` auf Vercel ausgeliefert (Feature-Commit dd6d6d6 am 2026-05-13, Folge-Fixes 5513c14, 99f7d36, d842157 bis 2026-06-08).
+- **Datenbank:** Migrationen 027–029 in Supabase angewendet.
+- **Status nachgetragen:** 2026-11-03 — Status war versehentlich auf „In Bearbeitung“ stehen geblieben.
