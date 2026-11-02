@@ -1,9 +1,20 @@
 import type { NextConfig } from "next";
 
-// Erlaubte iFrame-Origins aus Umgebungsvariable oder Standardwert
-const iframeAllowedOrigins =
-  process.env.IFRAME_ALLOWED_ORIGINS || "https://cbs-mannheim.de";
-const frameAncestors = `'self' ${iframeAllowedOrigins.split(",").map((o) => o.trim()).join(" ")}`;
+// Erlaubte iFrame-Origins: Website und Q.wiki immer, weitere aus Umgebungsvariable
+const iframeDefaultOrigins = [
+  "https://cbs-mannheim.de",
+  "https://cbs-mannheim.ariadne.cloud", // Q.wiki (früher cbs-mannheim.qwikinow.de)
+];
+const iframeAllowedOrigins = [
+  ...new Set([
+    ...iframeDefaultOrigins,
+    ...(process.env.IFRAME_ALLOWED_ORIGINS ?? "")
+      .split(",")
+      .map((o) => o.trim())
+      .filter(Boolean),
+  ]),
+];
+const frameAncestors = `'self' ${iframeAllowedOrigins.join(" ")}`;
 
 const nextConfig: NextConfig = {
   // pdfjs-dist nicht bündeln — Next.js lädt es direkt aus node_modules,
