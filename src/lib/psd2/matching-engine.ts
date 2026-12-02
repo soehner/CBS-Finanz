@@ -1,5 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
-import { berechneMatchingHash, euroZuCent } from "./matching-hash"
+import {
+  berechneMatchingHash,
+  euroZuCent,
+  normalisiereVerwendungszweck,
+} from "./matching-hash"
 
 /**
  * PROJ-16: Zweistufige Matching-Engine zum Abgleich von PDF- und PSD2-Daten.
@@ -9,9 +13,11 @@ import { berechneMatchingHash, euroZuCent } from "./matching-hash"
  *
  * Ablauf fuer einen PDF-Import-Eintrag:
  *   1. exakter Hash-Match → bestaetigt (quelle='beide')
- *   2. Fuzzy-Match (Datum +/- 1 Tag, Betrag exakt, IBAN exakt):
- *      - Beitrag gleich, Hash unterschiedlich → vorschlag
- *      - Betrag unterschiedlich → konflikt
+ *   2. Fuzzy-Match gegen offene PSD2-Eintraege (Datum +/- 1 Tag, IBAN
+ *      gleich sofern auf beiden Seiten vorhanden):
+ *      - Betrag exakt gleich → vorschlag (bester Kandidat)
+ *      - eindeutig derselbe Umsatz (IBAN, Datum, Zweck) mit anderem
+ *        Betrag → konflikt
  *   3. Kein Match → neuer PDF-Eintrag
  *
  * Der Aufrufer entscheidet, ob er die Aktion direkt ausfuehrt (z.B. im
@@ -33,6 +39,7 @@ export interface AbgleichKandidat {
   status: string
   quelle: string
   nicht_matchen_mit: string[] | null
+  description?: string | null
 }
 
 export interface AbgleichErgebnis {
@@ -70,13 +77,20 @@ export async function pruefeAbgleich(
     verwendungszweck: pdf.description,
   })
 
+  // Nur noch offene PSD2-Eintraege sind Abgleich-Kandidaten. PDF-Eintraege
+  // (auch die gerade im selben Import angelegten) und bereits zugeordnete
+  // Eintraege (beide / vorschlag / konflikt) duerfen nie ueberschrieben
+  // werden — sonst gehen echte Buchungen verloren.
+  const spalten =
+    "id, booking_date, amount, iban_gegenseite, matching_hash, status, quelle, nicht_matchen_mit, description"
+
   // 1) Exakter Hash-Match
   const { data: hashTreffer } = await client
     .from("transactions")
-    .select(
-      "id, booking_date, amount, iban_gegenseite, matching_hash, status, quelle, nicht_matchen_mit"
-    )
+    .select(spalten)
     .eq("matching_hash", hash)
+    .eq("quelle", "psd2")
+    .eq("status", "nur_psd2")
     .limit(1)
     .maybeSingle()
 
@@ -88,57 +102,81 @@ export async function pruefeAbgleich(
     }
   }
 
-  // 2) Fuzzy-Match: Datum +/- 1 Tag, IBAN exakt
-  const fuzzyVorherDatum = tagDelta(pdf.booking_date, -1)
-  const fuzzyNachherDatum = tagDelta(pdf.booking_date, 1)
-
-  let fuzzyQuery = client
+  // 2) Fuzzy-Match: Datum +/- 1 Tag
+  const { data: fuzzyKandidaten } = await client
     .from("transactions")
-    .select(
-      "id, booking_date, amount, iban_gegenseite, matching_hash, status, quelle, nicht_matchen_mit"
-    )
-    .gte("booking_date", fuzzyVorherDatum)
-    .lte("booking_date", fuzzyNachherDatum)
+    .select(spalten)
+    .eq("quelle", "psd2")
+    .eq("status", "nur_psd2")
+    .gte("booking_date", tagDelta(pdf.booking_date, -1))
+    .lte("booking_date", tagDelta(pdf.booking_date, 1))
+    .order("booking_date", { ascending: true })
+    .order("id", { ascending: true })
+    .limit(50)
 
-  if (pdf.iban_gegenseite) {
-    fuzzyQuery = fuzzyQuery.eq("iban_gegenseite", pdf.iban_gegenseite)
-  } else {
-    fuzzyQuery = fuzzyQuery.is("iban_gegenseite", null)
+  const pdfCent = euroZuCent(pdf.amount)
+  const pdfIban = normalisiereIban(pdf.iban_gegenseite)
+  const pdfZweck = normalisiereVerwendungszweck(pdf.description)
+
+  const kandidaten = ((fuzzyKandidaten ?? []) as AbgleichKandidat[])
+    // Blockliste: Kandidaten, die der Kassenwart schon einmal explizit
+    // getrennt hat, werden nicht mehr automatisch vorgeschlagen.
+    .filter((k) => (k.nicht_matchen_mit ?? []).length === 0)
+    // IBAN: Nur wenn BEIDE Seiten eine IBAN haben, muss sie uebereinstimmen.
+    // Eine fehlende IBAN (KI-Parser hat sie nicht erkannt, Bankentgelte)
+    // ist KEIN Merkmal fuer Gleichheit.
+    .filter((k) => {
+      const kIban = normalisiereIban(k.iban_gegenseite)
+      return !pdfIban || !kIban || kIban === pdfIban
+    })
+    .map((k) => {
+      const kIban = normalisiereIban(k.iban_gegenseite)
+      const kZweck = normalisiereVerwendungszweck(k.description ?? "")
+      return {
+        k,
+        betragGleich: euroZuCent(Number(k.amount)) === pdfCent,
+        datumGleich: k.booking_date === pdf.booking_date,
+        ibanGleich: !!pdfIban && kIban === pdfIban,
+        zweckPasst:
+          kZweck.length >= 4 &&
+          (pdfZweck.includes(kZweck) || kZweck.includes(pdfZweck)),
+      }
+    })
+
+  const punkte = (b: (typeof kandidaten)[number]) =>
+    (b.zweckPasst ? 4 : 0) + (b.ibanGleich ? 2 : 0) + (b.datumGleich ? 1 : 0)
+
+  // a) Betrag exakt gleich → bester Kandidat wird als Vorschlag gemeldet.
+  //    Es wird immer ueber ALLE Kandidaten gesucht, nicht nur den ersten.
+  const betragTreffer = kandidaten
+    .filter((b) => b.betragGleich)
+    .sort((a, b) => punkte(b) - punkte(a))
+  if (betragTreffer.length > 0) {
+    return { aktion: "vorschlag", hash, kandidat: betragTreffer[0].k }
   }
 
-  const { data: fuzzyKandidaten } = await fuzzyQuery.limit(10)
-
-  if (fuzzyKandidaten && fuzzyKandidaten.length > 0) {
-    const pdfCent = euroZuCent(pdf.amount)
-    for (const k of fuzzyKandidaten as AbgleichKandidat[]) {
-      // Blockliste pruefen: Paare, die der Kassenwart explizit getrennt hat.
-      if ((k.nicht_matchen_mit ?? []).length > 0) {
-        // Wir koennen hier keine PDF-ID kennen (der PDF-Eintrag existiert
-        // noch nicht). Stattdessen blockiert diese Liste nur Kandidaten,
-        // bei denen irgendeine ID eingetragen ist → wir ueberspringen sie.
-        continue
-      }
-      const kCent = euroZuCent(Number(k.amount))
-      if (kCent === pdfCent) {
-        // Betrag exakt: Vorschlag (Hash war bereits unterschiedlich)
-        return {
-          aktion: "vorschlag",
-          hash,
-          kandidat: k,
-        }
-      } else {
-        // Betrag abweichend: Konflikt
-        return {
-          aktion: "konflikt",
-          hash,
-          kandidat: k,
-          konflikt_felder: ["amount"],
-        }
-      }
+  // b) Konflikt nur, wenn es eindeutig derselbe Umsatz ist: gleiche
+  //    (vorhandene) IBAN, gleiches Datum und passender Verwendungszweck —
+  //    und es genau einen solchen Kandidaten gibt. Ein bloss abweichender
+  //    Betrag bei gleichem Datum ist sonst einfach eine andere Buchung.
+  const konfliktKandidaten = kandidaten.filter(
+    (b) => b.ibanGleich && b.datumGleich && b.zweckPasst
+  )
+  if (konfliktKandidaten.length === 1) {
+    return {
+      aktion: "konflikt",
+      hash,
+      kandidat: konfliktKandidaten[0].k,
+      konflikt_felder: ["amount"],
     }
   }
 
   return { aktion: "neu", hash }
+}
+
+function normalisiereIban(iban: string | null | undefined): string | null {
+  const wert = (iban ?? "").toUpperCase().replace(/\s+/g, "")
+  return wert.length > 0 ? wert : null
 }
 
 /**

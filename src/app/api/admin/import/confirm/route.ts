@@ -159,7 +159,11 @@ export async function POST(request: Request) {
         // ein erneuter PSD2-Sync den Vorgang nicht als Duplikat anlegt.
         const { data: alterEintrag } = await adminClient
           .from("transactions")
-          .select("amount, booking_date, description, counterpart, psd2_original_data")
+          // Vollstaendigen alten Stand sichern, damit er bei einer
+          // Fehlzuordnung wiederhergestellt werden kann.
+          .select(
+            "statement_id, amount, booking_date, value_date, description, counterpart, iban_gegenseite, balance_after, quelle, status, matching_hash, matching_hash_psd2, psd2_abgerufen_am, psd2_original_data"
+          )
           .eq("id", ergebnis.kandidat.id)
           .single()
 

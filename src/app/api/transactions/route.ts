@@ -359,7 +359,12 @@ export async function GET(request: Request) {
       const monthNum = month.padStart(2, "0")
       query = query
         .gte("booking_date", `${year}-${monthNum}-01`)
-        .lte("booking_date", `${year}-${monthNum}-31`)
+        // Letzten Tag des Monats berechnen — "-31" ist fuer 30-Tage-Monate
+        // und Februar ein ungueltiges Datum und laesst die Abfrage scheitern.
+        .lte(
+          "booking_date",
+          `${year}-${monthNum}-${new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate().toString().padStart(2, "0")}`
+        )
     }
 
     if (search) {
