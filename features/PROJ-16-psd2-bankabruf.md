@@ -541,4 +541,10 @@ millisekundengenau sein muss — der PDF-Abgleich ist Source of Truth.
 
 
 ## Deployment
-_Wird von /deploy hinzugefügt_
+- Produktions-URL: https://cbs-finanz.vercel.app
+
+### Fix 2026-12-02: Fehlabgleich PDF ↔ PSD2 (Commit 26c497b, Tag v1.16.1-PROJ-16)
+- **Problem:** Der Fuzzy-Match nahm den ersten Kandidaten im Datumsfenster, auch PDF-Einträge und bereits zugeordnete Buchungen; eine fehlende IBAN galt als Übereinstimmung, und jeder abweichende Betrag führte zu „Konflikt“ mit Überschreiben des Kandidaten. Dadurch wurden in Auszug 43/44 2026 der Kontoabschluss (−6,30 €) und eine Überweisung (−280 €) überschrieben.
+- **Fix:** Abgleich nur gegen offene PSD2-Einträge, bester statt erster Treffer (Betrag exakt, dann Zweck/IBAN/Datum), IBAN nur verglichen wenn beidseitig vorhanden, Konflikt nur bei eindeutig gleichem Umsatz. Import sichert bei Konflikt den vollständigen alten Eintrag. Zusätzlich: Monatsfilter der Buchungs-API nutzt das korrekte Monatsende.
+- **Daten-Reparatur:** `scripts/reparatur-fehlabgleich-2026-11.sql` am 2026-12-02 in Produktion ausgeführt; Salden geprüft, keine offenen Einträge ab November.
+
